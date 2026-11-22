@@ -14,8 +14,26 @@ async function seed(){
  }
 }
 function admin(req:Request){const key=vars().ADMIN_TOKEN;if(!key||req.headers.get('Authorization')!==`Bearer ${key}`)throw new Error('ADMIN_REQUIRED')}
-async function body(req:Request){if(Number(req.headers.get('Content-Length')||0)>16000)throw new Error('Request too large.');let value:unknown;
- try{value=await req.json()}catch{throw new Error('Invalid JSON body.')}
+async function body(req:Request){
+ const limit=16000;
+ if(Number(req.headers.get('Content-Length')||0)>limit)throw new Error('Request too large.');
+ if(!req.body)throw new Error('Invalid JSON body.');
+ const reader=req.body.getReader(),decoder=new TextDecoder();
+ let bytes=0,raw='';
+ try{
+  for(;;){
+   const {done,value}=await reader.read();
+   if(done)break;
+   bytes+=value.byteLength;
+   if(bytes>limit){
+    await reader.cancel().catch(()=>{});
+    throw new Error('Request too large.');
+   }
+   raw+=decoder.decode(value,{stream:true});
+  }
+ }finally{reader.releaseLock();}
+ let value:unknown;
+ try{value=JSON.parse(raw+decoder.decode())}catch{throw new Error('Invalid JSON body.')}
  if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Expected a JSON object.');
  return value as Record<string,any>;}
 async function handle(req:Request){try{

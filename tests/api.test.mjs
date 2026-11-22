@@ -23,6 +23,11 @@ await test('Admin booking data is protected',async()=>assert.equal((await call('
 await test('Missing fields rejected on server',async()=>assert.equal((await call('bookings','POST',{})).status,400));
 await test('JSON request bodies must be objects',async()=>{for(const payload of [null,[],false]){const r=await call('bookings','POST',payload);assert.equal(r.status,400);assert.equal(r.body.error,'Expected a JSON object.')}});
 await test('Booking date and time must be strings',async()=>{for(const invalid of [{date:[date]},{time:[payload.time]}]){const r=await call('bookings','POST',{...payload,...invalid});assert.equal(r.status,400);assert.equal(r.body.error,'Select a valid date and time.')}});
+await test('Body limit counts UTF-8 bytes without a Content-Length header',async()=>{
+ const r=await call('bookings','POST',{...payload,padding:'é'.repeat(8000)});
+ assert.equal(r.status,400);
+ assert.equal(r.body.error,'Request too large.');
+});
 await test('Invalid phone rejected',async()=>assert.equal((await call('bookings','POST',{...payload,phone:'123'})).status,400));
 await test('Past date rejected',async()=>assert.equal((await call('bookings','POST',{...payload,date:'2020-01-01'})).status,400));
 await test('Impossible date rejected',async()=>assert.equal((await call('bookings','POST',{...payload,date:'2027-02-30'})).status,400));
