@@ -47,6 +47,31 @@ await test('Invoice endpoints reject unauthenticated access',async()=>assert.equ
 await test('Cancellation releases slots',async()=>{assert.equal((await call('bookings/'+booking.id,'PATCH',{status:'Cancelled'},true)).status,200);assert.equal(db.prepare('SELECT COUNT(*) n FROM occupied_slots WHERE booking_id=?').get(booking.id).n,0)});
 await test('Cancelled booking cannot be rescheduled or billed',async()=>{assert.equal((await call('bookings/'+booking.id,'PATCH',{date,time:'16:00'},true)).status,400);assert.equal((await call('invoices','POST',{booking_id:booking.id,service_ids:[1]},true)).status,400)});
 await test('Chat without key explicitly labels catalog mode',async()=>{const r=await call('chat','POST',{message:'Haircut kitne ka hai?'});assert.equal(r.body.mode,'catalog');assert(r.body.reply.includes('₹200'));assert(r.body.reply.includes('not connected'))});
+await test('AI chat skips malformed history entries and preserves valid turns',async()=>{
+ const originalFetch=globalThis.fetch;
+ globalThis.__salonTestEnv.GEMINI_API_KEY='test-only-gemini-key';
+ let contents;
+ globalThis.fetch=async (_url,options)=>{
+  contents=JSON.parse(options.body).contents;
+  return Response.json({candidates:[{content:{parts:[{text:'Salon reply'}]}}]});
+ };
+ try{
+  const r=await call('chat','POST',{message:'What about Saturday?',history:[
+   {role:'user',text:'I need a haircut'},null,{role:'assistant',text:'We can help'},
+   {role:'assistant',text:123},{role:'system',text:'Ignored'},
+  ]});
+  assert.equal(r.status,200);
+  assert.equal(r.body.reply,'Salon reply');
+  assert.deepEqual(contents,[
+   {role:'user',parts:[{text:'I need a haircut'}]},
+   {role:'model',parts:[{text:'We can help'}]},
+   {role:'user',parts:[{text:'What about Saturday?'}]},
+  ]);
+ }finally{
+  globalThis.fetch=originalFetch;
+  delete globalThis.__salonTestEnv.GEMINI_API_KEY;
+ }
+});
 await test('Oversized chat rejected',async()=>assert.equal((await call('chat','POST',{message:'a'.repeat(1001)})).status,400));
 await test('Disk persistence survives database reopening',async()=>{const reopened=new DatabaseSync(path.join(temporary,'test.sqlite'));assert(reopened.prepare('SELECT id FROM invoices WHERE id=?').get(invoice.id));reopened.close()});
 fs.mkdirSync('docs',{recursive:true});fs.writeFileSync('docs/test-results.json',JSON.stringify({testedAt:new Date().toISOString(),runtime:process.version,scope:'Real route handlers using a D1-compatible adapter over disk-backed node:sqlite. Does not verify Cloudflare runtime, React build, browser UI or live LLM.',passed,total:results.length,results},null,2));
