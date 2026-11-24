@@ -4,6 +4,10 @@ import {SYSTEM_PROMPT} from '../../../lib/prompt';
 export const dynamic='force-dynamic';
 const json=(v:unknown,status=200)=>Response.json(v,{status,headers:{'Cache-Control':'no-store'}});
 const db=()=>env.DB!;
+function parseServiceId(value:unknown){
+ const id=typeof value==='string'&&/^\d+$/.test(value.trim())?Number(value):value;
+ return typeof id==='number'&&Number.isSafeInteger(id)&&id>0?id:null;
+}
 const vars=()=>env as unknown as Record<string,string>;
 async function seed(){
  await db().batch(SERVICES.map(s=>db().prepare('INSERT OR IGNORE INTO services(id,name,price,duration) VALUES(?,?,?,?)').bind(s.id,s.name,s.price,s.duration)));
@@ -41,7 +45,7 @@ async function handle(req:Request){try{
  if(route==='services'&&req.method==='GET')return json({services:(await db().prepare('SELECT * FROM services ORDER BY id').all()).results,today:today(),hours:'10:00–20:00',timezone:'Asia/Kolkata'});
  if(route==='health')return json({database:'connected',aiConfigured:!!vars().GEMINI_API_KEY,adminConfigured:!!vars().ADMIN_TOKEN});
  if(route==='slots'&&req.method==='GET'){
-  const date=url.searchParams.get('date')||'',service=await db().prepare('SELECT * FROM services WHERE id=?').bind(Number(url.searchParams.get('service_id'))).first<any>();
+  const date=url.searchParams.get('date')||'',service=await db().prepare('SELECT * FROM services WHERE id=?').bind(parseServiceId(url.searchParams.get('service_id'))).first<any>();
   if(!validDate(date)||!service)throw new Error('Select a valid date and service.');const exclude=url.searchParams.get('exclude');if(exclude)admin(req);
   const r=await db().prepare('SELECT minute FROM occupied_slots WHERE date=? AND booking_id != ?').bind(date,exclude||'').all<{minute:number}>(),busy=new Set(r.results.map(x=>x.minute));
   const slots=[];for(let m=600;m+service.duration<=1200;m+=15){const time=timeOf(m);try{validateAppointment(date,time,service.duration);if(!occupied(time,service.duration).some(x=>busy.has(x)))slots.push(time)}catch{}}
@@ -50,7 +54,7 @@ async function handle(req:Request){try{
  if(route==='bookings'&&req.method==='POST'){
   const b=await body(req),name=typeof b.customer_name==='string'?b.customer_name.trim():'',phone=typeof b.phone==='string'?b.phone.trim():'';
   if(name.length<2||name.length>80||!/^\d{10}$/.test(phone))throw new Error('Enter your name (2–80 characters) and a 10-digit phone number.');
-  const s=await db().prepare('SELECT * FROM services WHERE id=?').bind(Number(b.service_id)||0).first<any>();if(!s)throw new Error('Select a valid service.');
+  const s=await db().prepare('SELECT * FROM services WHERE id=?').bind(parseServiceId(b.service_id)).first<any>();if(!s)throw new Error('Select a valid service.');
   if(typeof b.date!=='string'||typeof b.time!=='string')throw new Error('Select a valid date and time.');
   validateAppointment(b.date,b.time,s.duration);const id=crypto.randomUUID();
   await db().batch([db().prepare('INSERT INTO bookings VALUES(?,?,?,?,?,?,?,?,?,?)').bind(id,name,phone,s.id,b.date,b.time,'Pending',s.price,s.duration,new Date().toISOString()),...occupied(b.time,s.duration).map(m=>db().prepare('INSERT INTO occupied_slots VALUES(?,?,?)').bind(b.date,m,id))]);
@@ -71,7 +75,7 @@ async function handle(req:Request){try{
   admin(req);
   if(req.method==='GET')return json({invoices:(await db().prepare('SELECT * FROM invoices ORDER BY created_at DESC LIMIT 100').all()).results.map((v:any)=>({...v,items:JSON.parse(v.items)}))});
   if(req.method==='POST'){const b=await body(req);if(!Array.isArray(b.service_ids)||!b.service_ids.length||b.service_ids.length>10)throw new Error('Select 1–10 services.');const booking=await db().prepare('SELECT * FROM bookings WHERE id=?').bind(b.booking_id||'').first<any>();if(!booking)throw new Error('Select a customer booking.');if(booking.status==='Cancelled')throw new Error('Cannot bill a cancelled booking.');
-   const items=[];for(const id of b.service_ids){const s=await db().prepare('SELECT name,price,duration FROM services WHERE id=?').bind(Number(id)||0).first<any>();if(!s)throw new Error('Invalid invoice service.');items.push(s)}
+   const items=[];for(const id of b.service_ids){const s=await db().prepare('SELECT name,price,duration FROM services WHERE id=?').bind(parseServiceId(id)).first<any>();if(!s)throw new Error('Invalid invoice service.');items.push(s)}
    const invoice={id:'AUR-'+crypto.randomUUID().slice(0,8).toUpperCase(),booking_id:booking.id,customer_name:booking.customer_name,items,total:items.reduce((n,s)=>n+s.price,0),created_at:new Date().toISOString()};
    await db().prepare('INSERT INTO invoices VALUES(?,?,?,?,?,?)').bind(invoice.id,invoice.booking_id,invoice.customer_name,JSON.stringify(items),invoice.total,invoice.created_at).run();return json({invoice},201);
   }

@@ -28,6 +28,13 @@ await test('Body limit counts UTF-8 bytes without a Content-Length header',async
  assert.equal(r.status,400);
  assert.equal(r.body.error,'Request too large.');
 });
+await test('Booking rejects non-scalar and fractional service IDs',async()=>{
+ for(const service_id of [true,[1],{id:1},1.5,'1.0']){
+  const r=await call('bookings','POST',{...payload,service_id});
+  assert.equal(r.status,400);
+  assert.equal(r.body.error,'Select a valid service.');
+ }
+});
 await test('Invalid phone rejected',async()=>assert.equal((await call('bookings','POST',{...payload,phone:'123'})).status,400));
 await test('Past date rejected',async()=>assert.equal((await call('bookings','POST',{...payload,date:'2020-01-01'})).status,400));
 await test('Impossible date rejected',async()=>assert.equal((await call('bookings','POST',{...payload,date:'2027-02-30'})).status,400));
@@ -42,6 +49,12 @@ await test('Invalid reschedule fields cannot fall through to status changes',asy
 await test('Pending can be confirmed',async()=>assert.equal((await call('bookings/'+booking.id,'PATCH',{status:'Confirmed'},true)).status,200));
 await test('Reschedule moves reservation and releases old slot',async()=>{assert.equal((await call('bookings/'+booking.id,'PATCH',{date:date2,time:'12:00'},true)).status,200);const old=await call(`slots?date=${date}&service_id=1`);assert(old.body.slots.includes('11:00'));const next=await call(`slots?date=${date2}&service_id=1`);assert(!next.body.slots.includes('12:00'))});
 await test('Failed reschedule rolls back original reservation',async()=>{await call('bookings','POST',{...payload,date:date2,time:'13:00'});assert.equal((await call('bookings/'+booking.id,'PATCH',{date:date2,time:'13:00'},true)).status,409);assert.equal(db.prepare('SELECT time FROM bookings WHERE id=?').get(booking.id).time,'12:00');assert.equal(db.prepare('SELECT COUNT(*) n FROM occupied_slots WHERE booking_id=?').get(booking.id).n,6)});
+await test('Invoice rejects a nested service ID without saving an invoice',async()=>{
+ const r=await call('invoices','POST',{booking_id:booking.id,service_ids:[[1]]},true);
+ assert.equal(r.status,400);
+ assert.equal(r.body.error,'Invalid invoice service.');
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM invoices').get().n,0);
+});
 await test('Invoice calculates trusted prices and persists snapshot',async()=>{const r=await call('invoices','POST',{booking_id:booking.id,service_ids:[1,2],total:1},true);assert.equal(r.status,201);invoice=r.body.invoice;assert.equal(invoice.total,300);db.prepare('UPDATE services SET price=250 WHERE id=1').run();const saved=await call('invoices','GET',undefined,true);assert.equal(saved.body.invoices[0].items[0].price,200);db.prepare('UPDATE services SET price=200 WHERE id=1').run()});
 await test('Invoice endpoints reject unauthenticated access',async()=>assert.equal((await call('invoices')).status,401));
 await test('Cancellation releases slots',async()=>{assert.equal((await call('bookings/'+booking.id,'PATCH',{status:'Cancelled'},true)).status,200);assert.equal(db.prepare('SELECT COUNT(*) n FROM occupied_slots WHERE booking_id=?').get(booking.id).n,0)});
