@@ -85,6 +85,25 @@ await test('AI chat skips malformed history entries and preserves valid turns',a
   delete globalThis.__salonTestEnv.GEMINI_API_KEY;
  }
 });
+await test('AI chat returns a safe 503 when the provider times out or sends invalid JSON',async()=>{
+ const originalFetch=globalThis.fetch;
+ globalThis.__salonTestEnv.GEMINI_API_KEY='test-only-gemini-key';
+ try{
+  for(const provider of [
+   async()=>{throw new DOMException('Provider details', 'TimeoutError')},
+   async()=>new Response('Invalid upstream JSON'),
+   async()=>Response.json({error:{message:'Provider details'}},{status:502}),
+  ]){
+   globalThis.fetch=provider;
+   const r=await call('chat','POST',{message:'What about Saturday?'});
+   assert.equal(r.status,503);
+   assert.equal(r.body.error,'The AI concierge is temporarily unavailable. Please use the service menu and booking form.');
+  }
+ }finally{
+  globalThis.fetch=originalFetch;
+  delete globalThis.__salonTestEnv.GEMINI_API_KEY;
+ }
+});
 await test('Oversized chat rejected',async()=>assert.equal((await call('chat','POST',{message:'a'.repeat(1001)})).status,400));
 await test('Disk persistence survives database reopening',async()=>{const reopened=new DatabaseSync(path.join(temporary,'test.sqlite'));assert(reopened.prepare('SELECT id FROM invoices WHERE id=?').get(invoice.id));reopened.close()});
 fs.mkdirSync('docs',{recursive:true});fs.writeFileSync('docs/test-results.json',JSON.stringify({testedAt:new Date().toISOString(),runtime:process.version,scope:'Real route handlers using a D1-compatible adapter over disk-backed node:sqlite. Does not verify Cloudflare runtime, React build, browser UI or live LLM.',passed,total:results.length,results},null,2));
