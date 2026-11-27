@@ -49,6 +49,14 @@ await test('Invalid reschedule fields cannot fall through to status changes',asy
 await test('Pending can be confirmed',async()=>assert.equal((await call('bookings/'+booking.id,'PATCH',{status:'Confirmed'},true)).status,200));
 await test('Reschedule moves reservation and releases old slot',async()=>{assert.equal((await call('bookings/'+booking.id,'PATCH',{date:date2,time:'12:00'},true)).status,200);const old=await call(`slots?date=${date}&service_id=1`);assert(old.body.slots.includes('11:00'));const next=await call(`slots?date=${date2}&service_id=1`);assert(!next.body.slots.includes('12:00'))});
 await test('Failed reschedule rolls back original reservation',async()=>{await call('bookings','POST',{...payload,date:date2,time:'13:00'});assert.equal((await call('bookings/'+booking.id,'PATCH',{date:date2,time:'13:00'},true)).status,409);assert.equal(db.prepare('SELECT time FROM bookings WHERE id=?').get(booking.id).time,'12:00');assert.equal(db.prepare('SELECT COUNT(*) n FROM occupied_slots WHERE booking_id=?').get(booking.id).n,6)});
+await test('Invoices reject malformed booking IDs before querying the booking',async()=>{
+ for(const booking_id of [true,[booking.id],{id:booking.id},'   ']){
+  const r=await call('invoices','POST',{booking_id,service_ids:[1]},true);
+  assert.equal(r.status,400);
+  assert.equal(r.body.error,'Select a customer booking.');
+ }
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM invoices').get().n,0);
+});
 await test('Invoice rejects a nested service ID without saving an invoice',async()=>{
  const r=await call('invoices','POST',{booking_id:booking.id,service_ids:[[1]]},true);
  assert.equal(r.status,400);
