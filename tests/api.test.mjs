@@ -19,6 +19,16 @@ async function call(path,method='GET',data,admin=false){const req=new Request('h
 const date=new Date(Date.now()+2*86400000).toISOString().slice(0,10),date2=new Date(Date.now()+3*86400000).toISOString().slice(0,10);
 const payload={customer_name:'Test Customer',phone:'9876543210',service_id:1,date,time:'11:00'};let booking,invoice;
 await test('Seeds exact five services and three sample statuses',async()=>{const r=await call('services');assert.equal(r.status,200);assert.deepEqual(r.body.services.map(s=>s.price),[200,100,800,500,5000]);assert.equal(db.prepare('SELECT COUNT(*) n FROM bookings').get().n,3)});
+await test('The 90-day booking horizon rolls over at salon midnight',async()=>{
+ const now=Date.now;
+ try{
+  Date.now=()=>Date.parse('2026-12-02T18:30:00Z');
+  const inside=await call('slots?date=2027-03-03&service_id=1');
+  assert(inside.body.slots.includes('11:00'));
+  const outside=await call('slots?date=2027-03-04&service_id=1');
+  assert.deepEqual(outside.body.slots,[]);
+ }finally{Date.now=now}
+});
 await test('Admin booking data is protected',async()=>assert.equal((await call('bookings?date='+date)).status,401));
 await test('Missing fields rejected on server',async()=>assert.equal((await call('bookings','POST',{})).status,400));
 await test('JSON request bodies must be objects',async()=>{for(const payload of [null,[],false]){const r=await call('bookings','POST',payload);assert.equal(r.status,400);assert.equal(r.body.error,'Expected a JSON object.')}});
